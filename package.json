@@ -1,7 +1,7 @@
 {
   "name": "sharprompt-desktop",
   "productName": "SharPrompt",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "SharPrompt 데스크톱 앱 (macOS·Windows). 첨삭·슬라이드·기록·계정은 앱에서, 결제는 웹에서.",
   "author": "JCurve Partners <contact@jcurvepartners.ai>",
   "homepage": "https://www.sharprompt.com",
@@ -81,7 +81,7 @@
         "provider": "github",
         "owner": "Jaesungkim-netizen",
         "repo": "sharprompt-desktop",
-        "releaseType": "release"
+        "releaseType": "draft"
       }
     ]
   },

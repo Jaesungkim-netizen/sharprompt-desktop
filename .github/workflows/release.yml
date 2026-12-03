@@ -10,7 +10,20 @@ on:
 permissions:
   contents: write
 jobs:
+  # 맥·윈도우 두 빌드가 동시에 Release 를 만들다 부딪히지 않게, 먼저 초안 Release 를 하나 만든다
+  draft:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - run: gh release view "${{ steps.v.outputs.tag }}" >/dev/null 2>&1 || gh release create "${{ steps.v.outputs.tag }}" --draft --title "SharPrompt ${{ steps.v.outputs.tag }}" --notes "SharPrompt 데스크톱 앱 ${{ steps.v.outputs.tag }}" --target "$GITHUB_SHA"
   build:
+    needs: draft
     strategy:
       fail-fast: false
       matrix:
@@ -39,7 +52,8 @@ jobs:
             npx electron-builder --mac --publish always -c.mac.notarize=true
           else
             unset CSC_LINK CSC_KEY_PASSWORD
-            CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --publish always -c.mac.identity=-
+            # 임시 서명에는 hardened runtime 을 끈다(켜 두면 라이브러리 검증 때문에 앱이 안 열릴 수 있음)
+            CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --publish always -c.mac.identity=- -c.mac.hardenedRuntime=false
           fi
       - name: build (windows)
         if: runner.os == 'Windows'
@@ -50,3 +64,10 @@ jobs:
         run: |
           if [ -z "$WIN_CSC_LINK" ]; then unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; export CSC_IDENTITY_AUTO_DISCOVERY=false; fi
           npx electron-builder --win --publish always
+  publish:
+    needs: [draft, build]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - run: gh release edit "${{ needs.draft.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --draft=false --latest
