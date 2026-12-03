@@ -1,0 +1,89 @@
+{
+  "name": "sharprompt-desktop",
+  "productName": "SharPrompt",
+  "version": "1.0.0",
+  "description": "SharPrompt 데스크톱 앱 (macOS·Windows). 첨삭·슬라이드·기록·계정은 앱에서, 결제는 웹에서.",
+  "author": "JCurve Partners <contact@jcurvepartners.ai>",
+  "homepage": "https://www.sharprompt.com",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "release": "electron-builder --publish always"
+  },
+  "devDependencies": {
+    "electron": "45.3.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "ai.jcurvepartners.sharprompt",
+    "productName": "SharPrompt",
+    "copyright": "© JCurve Partners",
+    "artifactName": "SharPrompt-${os}-${arch}.${ext}",
+    "files": [
+      "main.js",
+      "preload.js",
+      "offline.html",
+      "package.json"
+    ],
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "protocols": [
+      {
+        "name": "SharPrompt",
+        "schemes": [
+          "sharprompt"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false
+    },
+    "dmg": {
+      "title": "SharPrompt ${version}"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "SharPrompt",
+      "language": "1042"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Jaesungkim-netizen",
+        "repo": "sharprompt-desktop",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "repository": "https://github.com/Jaesungkim-netizen/sharprompt-desktop"
+}
