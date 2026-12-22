@@ -17,8 +17,8 @@ async function evalIn(page, js){      // 앱 안 화면(shell.html·dialog.html)
   ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: js } }));
   const v = await Promise.race([out, sleep(5000).then(() => null)]); ws.close(); return v;
 }
-async function until(what, sec, fn){ for (const end = Date.now() + sec * 1e3; Date.now() < end; await sleep(1000)) { const v = await fn().catch(() => null); if (v) { console.log("확인:", what, "→", v); return v; } } shot("update-fail"); throw new Error("시간 초과: " + what); }
-const version = () => mac ? execSync(`defaults read "${path.resolve(exe, "../../Info.plist")}" CFBundleShortVersionString`).toString().trim() : execSync(`powershell -NoProfile -Command "(Get-Item '${exe}').VersionInfo.ProductVersion"`).toString().trim();
+async function until(what, sec, fn){ for (const end = Date.now() + sec * 1e3; Date.now() < end; await sleep(1000)) { const v = await fn().catch(() => null); if (v) { console.log("확인:", what, "→", v); return v; } } shot("update-fail"); try { console.log("그때 버전", version(), "실행 중", running()); } catch {} throw new Error("시간 초과: " + what); }
+const version = () => mac ? execSync(`defaults read "${path.resolve(exe, "../../Info.plist")}" CFBundleShortVersionString`).toString().trim() : execSync(`powershell -NoProfile -Command "(Get-Item '${exe}').VersionInfo.ProductVersion"`).toString().trim().split(".").slice(0, 3).join(".");      // 1.2.0.0 → 1.2.0
 const running = () => { try { return execSync(mac ? "pgrep -x SharPrompt" : 'tasklist /FI "IMAGENAME eq SharPrompt.exe" /NH').toString().match(/\d+/)?.[0]; } catch { return null; } };
 (async () => {
   const before = version(); console.log("지금 버전", before); if (before === want) throw new Error("이미 새 버전");
