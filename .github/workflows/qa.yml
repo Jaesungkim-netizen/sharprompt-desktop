@@ -1,0 +1,35 @@
+# 화면 점검: PR 마다 맥·윈도우 설치 파일을 만들어 실제로 설치·실행하고 화면을 찍는다. 배포는 하지 않는다(배포는 release.yml).
+# 찍은 그림은 공개되지 않는 초안 Release 'qa-shots' 에 올린다(볼 때마다 새로 덮어씀, 다 보면 지워도 됨).
+name: qa
+on: [pull_request]
+permissions:
+  contents: write
+concurrency:
+  group: qa
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - run: gh release view qa-shots >/dev/null 2>&1 || gh release create qa-shots --draft --title "화면 점검 그림 (비공개)" --notes "qa.yml 이 올린 그림"
+  shots:
+    needs: draft
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}", CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && node node_modules/electron/install.js
+      - if: runner.os == 'macOS'
+        run: npx electron-builder --mac --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false && bash tools/qa-mac.sh
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: npx electron-builder --win --publish never && ./tools/qa-win.ps1
+      - if: always()
+        shell: bash
+        run: gh release upload qa-shots shots/*.png --clobber --repo "$GITHUB_REPOSITORY"

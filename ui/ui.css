@@ -1,0 +1,23 @@
+/* 앱 안에 들어 있는 화면(창 틀·시작·오프라인·안내창)의 공통 모양.
+   색은 웹 web/shared.css 의 '발표 무대'(2026-12-22) 값과 같게 둔다. 밝게·어둡게는 앱이 nativeTheme 로 맞춘다. */
+@font-face{font-family:"Pretendard Variable";src:url(pretendard.woff2) format("woff2");font-weight:45 920;font-display:block}
+:root{--bg:#051C2C;--panel:#0B2A40;--raised:#123750;--ink:#fff;--ink-2:#B9CCDB;--ink-3:#8BA5B9;--line:#1B3D55;--line-2:#2F546E;
+  --accent:#6D95FF;--btn:#fff;--btn-hover:#DCE7F0;--btn-ink:#051C2C;--glow:rgba(91,134,255,.36);--scrim:rgba(2,16,26,.62);color-scheme:dark}
+@media (prefers-color-scheme:light){:root{--bg:#E9F0F6;--panel:#fff;--raised:#DCE7F0;--ink:#051C2C;--ink-2:#3C5468;--ink-3:#4D6375;--line:#C9D7E2;--line-2:#AFC2D1;
+  --accent:#1F4FE0;--btn:#051C2C;--btn-hover:#12364F;--btn-ink:#fff;--glow:rgba(31,79,224,.22);--scrim:rgba(5,28,44,.38);color-scheme:light}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:15px/1.65 "Pretendard Variable",Pretendard,-apple-system,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:var(--ink);
+  word-break:keep-all;overflow-wrap:break-word;-webkit-font-smoothing:antialiased;user-select:none;cursor:default}
+h1,h2{margin:0;font-weight:800;letter-spacing:-.035em;line-height:1.26;text-wrap:balance}
+p{margin:0;text-wrap:pretty}
+.btn{display:inline-flex;align-items:center;justify-content:center;border-radius:999px;border:1px solid var(--line-2);background:transparent;color:var(--ink);
+  padding:10px 20px;font:inherit;font-size:14px;font-weight:650;line-height:1.3;cursor:pointer;transition:background .15s,border-color .15s}
+.btn:hover{border-color:var(--ink-3)}
+.btn-primary{background:var(--btn);border-color:var(--btn);color:var(--btn-ink)}
+.btn-primary:hover{background:var(--btn-hover);border-color:var(--btn-hover)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.logo-d{display:block}.logo-l{display:none}
+@media (prefers-color-scheme:light){.logo-d{display:none}.logo-l{display:block}}
+.stage{background:radial-gradient(70% 56% at 50% 48%,var(--glow),transparent 100%),var(--bg)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
