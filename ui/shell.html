@@ -13,8 +13,13 @@ body{background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
 #bar button:disabled{opacity:.35;cursor:default}
 #bar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .mac #menu{display:none}
+#bar #update{width:auto;margin-left:auto;padding:0 12px;border-radius:999px;background:var(--btn);color:var(--btn-ink);font:inherit;font-size:12px;font-weight:650;white-space:nowrap}
+#bar #update:hover{background:var(--btn-hover);color:var(--btn-ink)}
+#bar #update[hidden]{display:none}
+@media (max-width:640px){.upd #title{display:none}}
+body:not(.mac) #update{margin-right:142px}      /* 윈도우 창 버튼 자리 */
 #title{position:absolute;left:50%;transform:translateX(-50%);max-width:calc(100% - 320px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:600;color:var(--ink-2)}
-.blur #title,.blur #bar button{color:var(--ink-3)}
+.blur #title,.blur #bar button:not(#update){color:var(--ink-3)}
 #start{flex:1;display:grid;place-items:center;padding:24px 24px 64px}
 #start>div{display:grid;justify-items:center;gap:18px;text-align:center}
 #start img{height:58px;width:auto}
@@ -29,6 +34,7 @@ body{background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
   <button id="back" type="button" disabled><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
   <button id="reload" type="button"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.2M20 4v7h-7"/></svg></button>
   <span id="title"></span>
+  <button id="update" type="button" hidden></button>
 </header>
 <main id="start" class="stage"><div>
   <img class="logo-d" src="logo-dark.png" alt="SharPrompt"><img class="logo-l" src="logo-light.png" alt="SharPrompt">

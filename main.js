@@ -128,6 +128,7 @@ function pushState(){
   if (!win || !site) return;
   win.webContents.send("sh:state", {
     mac: IS_MAC, full: win.isFullScreen(), focus: win.isFocused() || site.webContents.isFocused(), lang: EN() ? "en" : "ko", title: pageTitle(), back: site.webContents.navigationHistory.canGoBack(),
+    update: upd && upd.state !== "loading" ? L("새 버전 ", "Update to ") + upd.version : "",
     t: { tag: L("전략가의 AI 프롬프트 첨삭", "Your strategist's AI prompt editor"), loading: L("여는 중", "Opening"), menu: L("메뉴", "Menu"), back: L("뒤로", "Back"), reload: L("새로 고침", "Reload") }
   });
 }
@@ -153,6 +154,7 @@ ipcMain.on("sh:cmd", (e, cmd, arg) => {
   else if (cmd === "menu") popMenu();
   else if (cmd === "back" && site) site.webContents.navigationHistory.goBack();
   else if (cmd === "reload") reload();
+  else if (cmd === "update") askUpdate();
 });
 
 // ---------------------------------------------------------------- 안내창 (새 버전·정보): 창 안에 같은 디자인으로 띄운다
@@ -307,19 +309,49 @@ function buildMenu(){
 }
 const about = () => showDialog("SharPrompt " + app.getVersion(), L("전략가의 AI 프롬프트 첨삭\n화면은 늘 최신 웹과 같습니다.", "Your strategist's AI prompt editor\nThe screens always match the latest web version.") + "\n© JCurve Partners", [L("확인", "OK")]);
 
-// ---------------------------------------------------------------- 새 버전 확인 (웹의 /desktop.json)
-// 화면은 웹에서 바로 바뀌므로 앱을 다시 까는 일은 드물다. 껍데기(이 파일)가 바뀔 때만 안내한다.
+// ---------------------------------------------------------------- 새 버전 (웹의 /desktop.json → 자동 업데이트)
+// 화면은 웹에서 바로 바뀌므로 앱을 다시 까는 일은 드물다. 껍데기(이 파일)가 바뀔 때만 새 버전이 나온다.
+// /desktop.json 의 버전이 올라가면 GitHub Release 의 새 파일을 뒤에서 받고, 다 받으면 창 위 막대에 버튼을 띄운다.
+// 누르면 다시 시작해 바꾸고, 안 누르면 앱을 끌 때 바꾼다. 쓰는 중에 저절로 다시 시작하지 않는다(만들던 덱이 멈춘다).
+// 서명 없는 맥 빌드는 스스로 바꿀 수 없어서(macOS 제한) 예전처럼 받으러 가는 안내창을 띄운다.
+const SELF_UPDATE = app.isPackaged && (!IS_MAC || require("./package.json").macSigned === true);
+let upd = null;                  // { version, notes, state: "loading" | "ready" | "failed" }
 const newer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 async function checkUpdate(manual){
   let j;
   try { const r = await fetch(SITE + "/desktop.json", { cache: "no-store" }); if (!r.ok) throw 0; j = await r.json(); }
   catch { if (manual) showDialog(L("업데이트를 확인하지 못했습니다", "Couldn't check for updates"), L("인터넷 연결을 확인해 주세요.", "Please check your connection."), [L("확인", "OK")]); return; }
-  const latest = String(j.version || ""), now = app.getVersion();
-  if (/^\d+\.\d+\.\d+$/.test(latest) && newer(latest, now)) {
-    const notes = String((EN() ? j.notes_en : j.notes) || "").slice(0, 400);
-    const n = await showDialog(L(`새 버전 ${latest}이 나왔습니다`, `Version ${latest} is available`), (notes ? notes + "\n" : "") + L("지금 버전: ", "Your version: ") + now, [L("받으러 가기", "Download"), L("나중에", "Later")]);
+  const version = String(j.version || ""), now = app.getVersion();
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !newer(version, now)) { if (manual) showDialog(L("최신 버전입니다", "You're up to date"), "SharPrompt " + now, [L("확인", "OK")]); return; }
+  const next = { version, notes: String((EN() ? j.notes_en : j.notes) || "").slice(0, 400), state: "loading" };
+  if (!SELF_UPDATE) { if (manual || !upd) { upd = { ...next, state: "failed" }; pushState(); askUpdate(); } return; }
+  if (!upd || upd.version !== version || upd.state === "failed") {
+    upd = next; pushState();
+    download().then(() => { next.state = "ready"; }, () => { next.state = "failed"; }).then(pushState);
+  }
+  if (!manual) return;
+  if (upd.state === "loading") showDialog(L(`새 버전 ${version}을 받고 있습니다`, `Downloading version ${version}`), L("다 받으면 창 위쪽에 버튼이 나타납니다. 그동안 계속 쓰셔도 됩니다.", "A button will appear at the top of the window when it's ready. You can keep working."), [L("확인", "OK")]);
+  else askUpdate();
+}
+async function download(){
+  const { autoUpdater } = require("electron-updater");
+  autoUpdater.autoDownload = false; autoUpdater.logger = null;
+  const found = await autoUpdater.checkForUpdates();
+  if (!found || !found.isUpdateAvailable) throw new Error("no update");
+  // 맥은 받은 뒤 macOS 쪽(Squirrel)이 서명까지 확인해야 준비가 끝난다
+  const native = IS_MAC ? new Promise((ok, no) => { const m = require("electron").autoUpdater; m.once("update-downloaded", ok); m.once("error", no); }) : null;
+  await Promise.all([autoUpdater.downloadUpdate(), native]);
+}
+async function askUpdate(){
+  const u = upd; if (!u || u.state === "loading") return;
+  const notes = u.notes ? u.notes + "\n" : "", now = L("지금 버전: ", "Your version: ") + app.getVersion();
+  if (u.state === "ready") {
+    const n = await showDialog(L(`새 버전 ${u.version}이 준비됐습니다`, `Version ${u.version} is ready`), notes + L("다시 시작하면 바로 바뀝니다. 만드는 중인 슬라이드가 있으면 끝난 뒤에 눌러 주세요. 나중에를 누르면 앱을 끌 때 바뀝니다.", "Restart to update now. If slides are still being created, wait until they finish. Choose Later to update when you quit."), [L("다시 시작", "Restart"), L("나중에", "Later")]);
+    if (n === 0) require("electron-updater").autoUpdater.quitAndInstall(true, true);
+  } else {
+    const n = await showDialog(L(`새 버전 ${u.version}이 나왔습니다`, `Version ${u.version} is available`), notes + now, [L("받으러 가기", "Download"), L("나중에", "Later")]);
     if (n === 0) openExternal(SITE + L("/#download", "/en#download"));
-  } else if (manual) showDialog(L("최신 버전입니다", "You're up to date"), "SharPrompt " + now, [L("확인", "OK")]);
+  }
 }
 
 // ---------------------------------------------------------------- 시작
@@ -340,6 +372,7 @@ app.whenReady().then(() => {
   createWindow();
   if (!IS_MAC) { const url = process.argv.find(a => a.startsWith(SCHEME + "://")); if (url) site.webContents.once("did-finish-load", () => handleDeepLink(url)); }
   setTimeout(() => checkUpdate(false), 8000);
+  setInterval(() => checkUpdate(false), 6 * 3600e3);      // 며칠씩 켜 두는 경우
   app.on("activate", () => { if (!win) createWindow(); else win.show(); });
 });
 app.on("window-all-closed", () => { if (!IS_MAC) app.quit(); });
