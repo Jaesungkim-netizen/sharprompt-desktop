@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; script-src 'self'">
+<title>SharPrompt</title><link rel="stylesheet" href="ui.css">
+<style>
+body{display:grid;place-items:center;padding:24px 24px 64px}
+main{max-width:440px;display:grid;justify-items:center;text-align:center}
+img{height:44px;width:auto;margin-bottom:36px}
+h1{font-size:30px;margin-bottom:12px}
+p{color:var(--ink-2);margin-bottom:26px}
+.btn{padding:13px 26px;font-size:15px}
+</style></head><body class="stage"><main>
+<img class="logo-d" src="logo-dark.png" alt="SharPrompt"><img class="logo-l" src="logo-light.png" alt="SharPrompt">
+<h1 id="h">인터넷에 연결되지 않았습니다</h1>
+<p id="p">SharPrompt는 첨삭과 슬라이드를 서버에서 만듭니다. 연결을 확인한 뒤 다시 시도해 주세요.</p>
+<button class="btn btn-primary" id="r" type="button">다시 시도</button>
+</main><script src="offline.js"></script></body></html>

@@ -3,11 +3,13 @@
 //
 // 앱은 www.sharprompt.com 의 앱 화면(/app·/history·/account·/guide·/feedback·/login)을 창 안에 띄운다.
 // 화면 코드는 웹과 같아서 웹을 배포하면 앱도 같이 바뀐다(앱을 다시 깔 필요 없음).
+// 앱 안에 들어 있는 화면은 ui/ 네 가지: 창 틀·시작(shell) · 오프라인(offline) · 안내창(dialog). 색·글꼴은 웹 디자인과 같다.
+// 창 = shell.html(위 40px 막대 + 시작 화면) 위에 사이트 화면(site)을 얹은 구조.
 // 그 밖의 주소(요금제·결제·소개·블로그·약관 등)는 앱 안에서 열지 않고 기본 브라우저로 넘긴다 → 결제는 항상 웹에서.
 // 로그인: 비밀번호 로그인은 앱 안에서, Google·이메일 링크 로그인은 브라우저에서 하고 sharprompt:// 로 돌아온다
 //   (PKCE: verifier 는 이 프로세스 밖으로 나가지 않는다. 서버 쪽은 supabase/functions/desktop-auth).
 
-const { app, BrowserWindow, Menu, shell, ipcMain, dialog, session, nativeTheme, screen } = require("electron");
+const { app, BrowserWindow, WebContentsView, Menu, shell, ipcMain, net, session, nativeTheme, screen } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -25,7 +27,8 @@ if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 if (process.defaultApp && process.argv.length >= 2) app.setAsDefaultProtocolClient(SCHEME, process.execPath, [path.resolve(process.argv[1])]);
 else app.setAsDefaultProtocolClient(SCHEME);
 
-let win = null;
+let win = null;                  // 창 (창 틀·시작 화면)
+let site = null;                 // 그 안의 www.sharprompt.com 화면 (WebContentsView)
 let pendingUrl = null;           // 창이 뜨기 전에 들어온 sharprompt:// 주소
 let login = null;                // { verifier, at } — 브라우저 로그인 대기 중
 let handoff = null;              // { code, at } — 브라우저에서 돌아온 코드 (화면이 가져갈 때까지)
@@ -40,11 +43,11 @@ function handleDeepLink(raw){
     const code = u.searchParams.get("code") || "";
     if (/^[A-Za-z0-9_-]{43}$/.test(code) && login && Date.now() - login.at < 15 * 60e3) {
       handoff = { code, at: Date.now() };
-      if (win) win.loadURL(SITE + "/login?desktop_return=1");
+      nav("/login?desktop_return=1");
     }
   } else if (kind === "open") {
     const p = u.searchParams.get("path") || "/app";
-    if (win && IN_APP.test(p.split(/[?#]/)[0])) win.loadURL(SITE + p);
+    if (IN_APP.test(p.split(/[?#]/)[0])) nav(p);
   }
   if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
 }
@@ -74,38 +77,152 @@ function loadBounds(){
   try {
     const b = JSON.parse(fs.readFileSync(stateFile(), "utf8"));
     const area = screen.getDisplayMatching(b).workArea;
-    if (b.width >= 600 && b.height >= 500 && b.x < area.x + area.width && b.y < area.y + area.height) return b;
+    if (b.width >= 420 && b.height >= 500 && b.x < area.x + area.width && b.y < area.y + area.height) return b;
   } catch {}
   return { width: 1280, height: 860 };
 }
 function saveBounds(){ try { if (win && !win.isMinimized() && !win.isFullScreen()) fs.writeFileSync(stateFile(), JSON.stringify({ ...win.getBounds(), max: win.isMaximized() })); } catch {} }
 
+// ---------------------------------------------------------------- 모양 (테마·언어)
+// 웹에서 고른 테마(계정 › 화면 테마)와 언어를 preload 가 알려 준다. 다음에 켤 때 첫 화면부터 맞도록 파일에 적어 둔다.
+const BAR = 40;
+const lookFile = () => path.join(app.getPath("userData"), "look.json");
+let look = { source: "system", lang: "" };
+const EN = () => look.lang ? look.lang !== "ko" : !/^ko/i.test(app.getLocale() || "ko");
+const L = (ko, en) => EN() ? en : ko;
+const colors = () => nativeTheme.shouldUseDarkColors ? { bg: "#051C2C", ink: "#B9CCDB", dim: "#031621" } : { bg: "#E9F0F6", ink: "#3C5468", dim: "#96A1AC" };   // dim = 안내창이 떠서 어두워진 막대
+function loadLook(){
+  try { const j = JSON.parse(fs.readFileSync(lookFile(), "utf8")); if (["system", "dark", "light"].includes(j.source)) look.source = j.source; if (/^[a-z]{2}$/.test(j.lang)) look.lang = j.lang; } catch {}
+  nativeTheme.themeSource = look.source;
+}
+function setLook(j){
+  const theme = j.theme === "light" || j.theme === "dark" ? j.theme : "";
+  const next = {
+    source: j.mode === "dark" || j.mode === "light" ? j.mode : j.mode === "auto" && theme ? theme : "system",   // auto = 시간대별(웹이 정한 값)
+    lang: /^[a-z]{2}/.test(j.lang) ? j.lang.slice(0, 2) : look.lang
+  };
+  if (next.source === look.source && next.lang === look.lang) return;
+  const relabel = next.lang !== look.lang;
+  look = next;
+  if (nativeTheme.themeSource !== look.source) nativeTheme.themeSource = look.source;
+  if (relabel) buildMenu();
+  try { fs.writeFileSync(lookFile(), JSON.stringify(look)); } catch {}
+  paint(); pushState();
+}
+function paint(){
+  if (!win) return;
+  const c = colors();
+  win.setBackgroundColor(c.bg);
+  if (site) site.setBackgroundColor(c.bg);
+  if (!IS_MAC) try { win.setTitleBarOverlay({ color: dlg ? c.dim : c.bg, symbolColor: c.ink, height: BAR - 1 }); } catch {}
+}
+nativeTheme.on("updated", paint);
+
+// ---------------------------------------------------------------- 창 틀 ↔ 앱
+const PAGE = { app: ["만들기", "Create"], history: ["기록", "History"], account: ["내 계정", "Account"], guide: ["사용 가이드", "Guide"], feedback: ["기능 제안", "Feedback"], login: ["로그인", "Sign in"], admin: ["관리", "Admin"] };
+function pageTitle(){
+  let p = ""; try { const u = new URL(site.webContents.getURL()); if (u.origin === ORIGIN) p = (IN_APP.exec(u.pathname) || [])[1] || ""; } catch {}
+  return PAGE[p] ? L(...PAGE[p]) : "SharPrompt";
+}
+function pushState(){
+  if (!win || !site) return;
+  win.webContents.send("sh:state", {
+    mac: IS_MAC, full: win.isFullScreen(), focus: win.isFocused() || site.webContents.isFocused(), lang: EN() ? "en" : "ko", title: pageTitle(), back: site.webContents.navigationHistory.canGoBack(),
+    t: { tag: L("전략가의 AI 프롬프트 첨삭", "Your strategist's AI prompt editor"), loading: L("여는 중", "Opening"), menu: L("메뉴", "Menu"), back: L("뒤로", "Back"), reload: L("새로 고침", "Reload") }
+  });
+}
+function layout(){
+  if (!win) return;
+  const { width, height } = win.getContentBounds(), top = win.isFullScreen() ? 0 : BAR;
+  if (site) site.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) });
+  if (dlg) dlg.view.setBounds({ x: 0, y: 0, width, height });
+}
+function nav(p){ if (site) site.webContents.loadURL(SITE + p); }
+function reload(){ if (site) { if (site.webContents.getURL().startsWith("file:")) site.webContents.executeJavaScript("go()").catch(() => {}); else site.webContents.reload(); } }
+function zoom(d){ if (site) { const w = site.webContents; w.setZoomLevel(d ? Math.max(-4, Math.min(5, w.getZoomLevel() + d)) : 0); } }
+function popMenu(){ if (win && !dlg) Menu.getApplicationMenu()?.popup({ window: win, x: 8, y: win.isFullScreen() ? 8 : BAR - 2 }); }
+ipcMain.on("sp:look", (e, j) => { if (site && e.sender === site.webContents && fromSite(e) && j && typeof j === "object") setLook(j); });
+ipcMain.on("sh:cmd", (e, cmd, arg) => {
+  if (dlg && e.sender === dlg.view.webContents) {
+    if (cmd === "ready") { e.sender.send("sh:state", dlg.data); e.sender.focus(); }
+    else if (cmd === "answer") closeDialog(arg);
+    return;
+  }
+  if (!win || e.sender !== win.webContents) return;
+  if (cmd === "ready") pushState();
+  else if (cmd === "menu") popMenu();
+  else if (cmd === "back" && site) site.webContents.navigationHistory.goBack();
+  else if (cmd === "reload") reload();
+});
+
+// ---------------------------------------------------------------- 안내창 (새 버전·정보): 창 안에 같은 디자인으로 띄운다
+let dlg = null;                  // { view, data, done }
+function showDialog(title, body, buttons){
+  if (!win) createWindow();
+  if (dlg) closeDialog(-1);
+  return new Promise(done => {
+    const view = new WebContentsView({ webPreferences: { preload: path.join(__dirname, "ui", "preload.js"), contextIsolation: true, sandbox: true, transparent: true } });
+    view.setBackgroundColor("#00000000");
+    dlg = { view, done, data: { dialog: true, lang: EN() ? "en" : "ko", title, body, buttons } };
+    win.contentView.addChildView(view); layout(); paint();
+    view.webContents.loadFile(path.join(__dirname, "ui", "dialog.html"));
+    if (win.isMinimized()) win.restore();
+  });
+}
+function closeDialog(n){
+  const d = dlg; if (!d) return; dlg = null;
+  if (win) { win.contentView.removeChildView(d.view); paint(); if (site) site.webContents.focus(); }
+  d.view.webContents.close(); d.done(typeof n === "number" ? n : -1);
+}
+
 // ---------------------------------------------------------------- 창
 function createWindow(){
-  const b = loadBounds();
+  const b = loadBounds(), c = colors();
   win = new BrowserWindow({
     ...b, minWidth: 420, minHeight: 560, show: false, title: "SharPrompt",
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#07141F" : "#F4F7FA",
-    icon: IS_MAC ? undefined : path.join(__dirname, "build", "icon.png"),
-    autoHideMenuBar: !IS_MAC,
-    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, plugins: true }
+    backgroundColor: c.bg, icon: IS_MAC ? undefined : path.join(__dirname, "ui", "icon.png"),
+    titleBarStyle: "hidden", ...(IS_MAC ? { trafficLightPosition: { x: 14, y: 13 } } : { titleBarOverlay: { color: c.bg, symbolColor: c.ink, height: BAR - 1 } }),
+    webPreferences: { preload: path.join(__dirname, "ui", "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false }
   });
   if (b.max) win.maximize();
   win.once("ready-to-show", () => win.show());
   ["resize", "move", "close"].forEach(ev => win.on(ev, saveBounds));
-  win.on("closed", () => { win = null; });
+  ["resize", "enter-full-screen", "leave-full-screen", "maximize", "unmaximize", "restore"].forEach(ev => win.on(ev, () => { layout(); pushState(); }));
+  ["focus", "blur"].forEach(ev => win.on(ev, () => setTimeout(pushState, 30)));
+  win.on("focus", () => { if (dlg) dlg.view.webContents.focus(); else if (site) site.webContents.focus(); });
+  const v = site = new WebContentsView({ webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, plugins: true } });
+  win.on("closed", () => { const d = dlg; dlg = null; win = null; site = null; v.webContents.close(); if (d) { d.view.webContents.close(); d.done(-1); } });
+  win.webContents.loadFile(path.join(__dirname, "ui", "shell.html"));
+  site.setBackgroundColor(c.bg);
 
-  const wc = win.webContents;
+  const wc = site.webContents;
   wc.setUserAgent(wc.getUserAgent().replace(/\s*Electron\/\S+/, "") + ` SharPromptDesktop/${app.getVersion()} (${IS_MAC ? "macOS" : "Windows"})`);
+  // 시작 화면은 사이트가 그려질 준비가 되면 걷는다 (빈 화면이 번쩍이지 않게)
+  let shown = false;
+  const reveal = () => { if (shown || !win || site !== v) return; shown = true; win.contentView.addChildView(v, 0); layout(); if (!dlg) wc.focus(); };
+  wc.on("dom-ready", () => {
+    // 윈도우의 두꺼운 기본 스크롤 막대를 화면 색에 맞춰 얇게 (맥은 원래 겹쳐 뜨는 막대라 그대로)
+    if (!IS_MAC) wc.insertCSS("*{scrollbar-width:thin;scrollbar-color:var(--line-2,#8BA5B9) transparent}").catch(() => {});
+    setTimeout(reveal, 350);
+  });
+  ["did-navigate", "did-navigate-in-page", "did-finish-load"].forEach(ev => wc.on(ev, pushState));
+  // 윈도우: 메뉴 막대를 숨긴 대신 왼쪽 Alt 를 눌렀다 떼거나 F10 이면 메뉴가 열린다 (오른쪽 Alt 는 한/영 키라 제외)
+  if (!IS_MAC) {
+    let alt = false;
+    wc.on("before-input-event", (e, i) => {
+      if (i.type === "keyDown") { alt = i.code === "AltLeft" && !i.control && !i.shift; if (i.key === "F10" && !i.shift) { e.preventDefault(); popMenu(); } }
+      else if (i.type === "keyUp" && i.code === "AltLeft" && alt) { alt = false; popMenu(); }
+    });
+  }
   wc.setWindowOpenHandler(({ url }) => {
     // 빈 창(PDF 미리보기 등)은 앱 창으로, 앱 화면은 같은 창 규칙, 그 밖은 브라우저
-    if (url === "about:blank" || url === "") return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true } } };
+    if (url === "about:blank" || url === "") return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, icon: IS_MAC ? undefined : path.join(__dirname, "ui", "icon.png"), webPreferences: { sandbox: true, contextIsolation: true } } };
     if (classify(url) === "allow") { wc.loadURL(url); return { action: "deny" }; }
     openExternal(url); return { action: "deny" };
   });
   wc.on("did-fail-load", (_e, code, _desc, url, isMain) => {
     if (!isMain || code === -3) return;      // -3 = 사용자가 멈춤/다른 곳으로 이동
-    win.loadFile(path.join(__dirname, "offline.html"), { query: { u: url && url.startsWith(ORIGIN) ? url : SITE + "/app" } });
+    wc.loadFile(path.join(__dirname, "ui", "offline.html"), { query: { u: url && url.startsWith(ORIGIN) ? url : SITE + "/app", lang: EN() ? "en" : "ko", down: net.isOnline() ? "1" : "0" } });
   });
   wc.on("context-menu", (_e, p) => {
     const items = [];
@@ -113,18 +230,14 @@ function createWindow(){
       p.dictionarySuggestions.slice(0, 5).forEach(s => items.push({ label: s, click: () => wc.replaceMisspelling(s) }));
       items.push({ type: "separator" });
     }
-    if (p.isEditable) items.push({ role: "undo", label: "실행 취소" }, { role: "redo", label: "다시 실행" }, { type: "separator" }, { role: "cut", label: "잘라내기" }, { role: "copy", label: "복사" }, { role: "paste", label: "붙여넣기" }, { role: "selectAll", label: "모두 선택" });
-    else if (p.selectionText) items.push({ role: "copy", label: "복사" });
-    if (p.linkURL && /^https?:/.test(p.linkURL)) items.push({ type: "separator" }, { label: "브라우저에서 열기", click: () => openExternal(p.linkURL) }, { label: "링크 주소 복사", click: () => require("electron").clipboard.writeText(p.linkURL) });
+    if (p.isEditable) items.push({ role: "undo", label: L("실행 취소", "Undo") }, { role: "redo", label: L("다시 실행", "Redo") }, { type: "separator" }, { role: "cut", label: L("잘라내기", "Cut") }, { role: "copy", label: L("복사", "Copy") }, { role: "paste", label: L("붙여넣기", "Paste") }, { role: "selectAll", label: L("모두 선택", "Select All") });
+    else if (p.selectionText) items.push({ role: "copy", label: L("복사", "Copy") });
+    if (p.linkURL && /^https?:/.test(p.linkURL)) items.push({ type: "separator" }, { label: L("브라우저에서 열기", "Open in Browser"), click: () => openExternal(p.linkURL) }, { label: L("링크 주소 복사", "Copy Link"), click: () => require("electron").clipboard.writeText(p.linkURL) });
     if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
-  });
-  // 파일 받기(PPTX·PDF·이미지): 저장 위치를 묻는다 (Chromium 기본 동작) — 다운로드 폴더를 기본으로
-  session.defaultSession.on("will-download", (_e, item) => {
-    item.setSaveDialogOptions({ defaultPath: path.join(app.getPath("downloads"), item.getFilename()) });
   });
 
   const first = pendingUrl; pendingUrl = null;
-  win.loadURL(SITE + "/app");
+  nav("/app");
   if (first) wc.once("did-finish-load", () => handleDeepLink(first));
 }
 
@@ -153,62 +266,64 @@ ipcMain.handle("sp:openExternal", (e, url) => {
 });
 
 // ---------------------------------------------------------------- 메뉴
+// 확대·새로 고침은 role 을 쓰면 창 틀에 걸리므로 사이트 화면(site)에 직접 건다.
 function buildMenu(){
-  const go = p => () => win && win.loadURL(SITE + p);
+  const go = p => () => { if (!win) createWindow(); nav(p); };
   const web = p => () => openExternal(SITE + p);
+  const sep = { type: "separator" };
   const tpl = [
     ...(IS_MAC ? [{ label: "SharPrompt", submenu: [
-      { role: "about", label: "SharPrompt 정보" }, { type: "separator" },
-      { label: "요금제·결제 (브라우저)", click: web("/pricing") }, { type: "separator" },
-      { role: "services", label: "서비스" }, { type: "separator" },
-      { role: "hide", label: "SharPrompt 가리기" }, { role: "hideOthers", label: "기타 가리기" }, { role: "unhide", label: "모두 보기" }, { type: "separator" },
-      { role: "quit", label: "SharPrompt 종료" }] }] : []),
-    { label: "파일", submenu: [
-      { label: "첨삭", accelerator: "CmdOrCtrl+1", click: go("/app") },
-      { label: "기록", accelerator: "CmdOrCtrl+2", click: go("/history") },
-      { label: "계정", accelerator: "CmdOrCtrl+3", click: go("/account") },
-      { type: "separator" },
-      IS_MAC ? { role: "close", label: "창 닫기" } : { role: "quit", label: "끝내기" }] },
-    { label: "편집", submenu: [
-      { role: "undo", label: "실행 취소" }, { role: "redo", label: "다시 실행" }, { type: "separator" },
-      { role: "cut", label: "잘라내기" }, { role: "copy", label: "복사" }, { role: "paste", label: "붙여넣기" },
-      { role: "pasteAndMatchStyle", label: "서식 없이 붙여넣기" }, { role: "selectAll", label: "모두 선택" }] },
-    { label: "보기", submenu: [
-      { role: "reload", label: "새로 고침" }, { type: "separator" },
-      { role: "resetZoom", label: "실제 크기" }, { role: "zoomIn", label: "확대" }, { role: "zoomOut", label: "축소" }, { type: "separator" },
-      { role: "togglefullscreen", label: "전체 화면" },
-      ...(app.isPackaged ? [] : [{ role: "toggleDevTools" }])] },
-    { label: "창", submenu: [{ role: "minimize", label: "최소화" }, { role: "zoom", label: "확대/축소" }, ...(IS_MAC ? [{ type: "separator" }, { role: "front", label: "모두 앞으로 가져오기" }] : [])] },
-    { label: "도움말", submenu: [
-      { label: "사용 가이드", click: go("/guide") },
-      { label: "기능 제안·문의", click: go("/feedback") },
-      { type: "separator" },
-      { label: "웹사이트 열기", click: web("/") },
-      { label: "요금제·결제 (브라우저)", click: web("/pricing") },
-      { label: "업데이트 확인", click: () => checkUpdate(true) },
-      ...(IS_MAC ? [] : [{ type: "separator" }, { label: `SharPrompt ${app.getVersion()}`, enabled: false }])] }
+      { label: L("SharPrompt 정보", "About SharPrompt"), click: about }, { label: L("업데이트 확인", "Check for Updates"), click: () => checkUpdate(true) }, sep,
+      { label: L("요금제·결제 (브라우저)", "Plans & Billing (browser)"), click: web("/pricing") }, sep,
+      { role: "services", label: L("서비스", "Services") }, sep,
+      { role: "hide", label: L("SharPrompt 가리기", "Hide SharPrompt") }, { role: "hideOthers", label: L("기타 가리기", "Hide Others") }, { role: "unhide", label: L("모두 보기", "Show All") }, sep,
+      { role: "quit", label: L("SharPrompt 종료", "Quit SharPrompt") }] }] : []),
+    { label: L("파일", "File"), submenu: [
+      { label: L("만들기", "Create"), accelerator: "CmdOrCtrl+1", click: go("/app") },
+      { label: L("기록", "History"), accelerator: "CmdOrCtrl+2", click: go("/history") },
+      { label: L("내 계정", "Account"), accelerator: "CmdOrCtrl+3", click: go("/account") }, sep,
+      IS_MAC ? { role: "close", label: L("창 닫기", "Close Window") } : { role: "quit", label: L("끝내기", "Exit") }] },
+    { label: L("편집", "Edit"), submenu: [
+      { role: "undo", label: L("실행 취소", "Undo") }, { role: "redo", label: L("다시 실행", "Redo") }, sep,
+      { role: "cut", label: L("잘라내기", "Cut") }, { role: "copy", label: L("복사", "Copy") }, { role: "paste", label: L("붙여넣기", "Paste") },
+      { role: "pasteAndMatchStyle", label: L("서식 없이 붙여넣기", "Paste Without Formatting") }, { role: "selectAll", label: L("모두 선택", "Select All") }] },
+    { label: L("보기", "View"), submenu: [
+      { label: L("뒤로", "Back"), accelerator: IS_MAC ? "Cmd+[" : "Alt+Left", click: () => site && site.webContents.navigationHistory.goBack() },
+      { label: L("새로 고침", "Reload"), accelerator: "CmdOrCtrl+R", click: reload }, sep,
+      { label: L("실제 크기", "Actual Size"), accelerator: "CmdOrCtrl+0", click: () => zoom(0) },
+      { label: L("확대", "Zoom In"), accelerator: "CmdOrCtrl+Plus", click: () => zoom(.5) }, { label: L("확대", "Zoom In"), accelerator: "CmdOrCtrl+=", visible: false, acceleratorWorksWhenHidden: true, click: () => zoom(.5) },
+      { label: L("축소", "Zoom Out"), accelerator: "CmdOrCtrl+-", click: () => zoom(-.5) }, sep,
+      { role: "togglefullscreen", label: L("전체 화면", "Full Screen") },
+      ...(app.isPackaged ? [] : [{ label: "DevTools", accelerator: "CmdOrCtrl+Shift+I", click: () => site && site.webContents.toggleDevTools() }])] },
+    { label: L("창", "Window"), submenu: [{ role: "minimize", label: L("최소화", "Minimize") }, IS_MAC ? { role: "zoom", label: L("확대/축소", "Zoom") } : { label: L("최대화", "Maximize"), click: () => win && (win.isMaximized() ? win.unmaximize() : win.maximize()) }, ...(IS_MAC ? [sep, { role: "front", label: L("모두 앞으로 가져오기", "Bring All to Front") }] : [])] },
+    { label: L("도움말", "Help"), submenu: [
+      { label: L("사용 가이드", "Guide"), click: go("/guide") },
+      { label: L("기능 제안·문의", "Feedback & Support"), click: go("/feedback") }, sep,
+      { label: L("웹사이트 열기", "Open Website"), click: web("/") },
+      { label: L("요금제·결제 (브라우저)", "Plans & Billing (browser)"), click: web("/pricing") },
+      ...(IS_MAC ? [] : [{ label: L("업데이트 확인", "Check for Updates"), click: () => checkUpdate(true) }, sep, { label: L("SharPrompt 정보", "About SharPrompt"), click: about }])] }
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
 }
+const about = () => showDialog("SharPrompt " + app.getVersion(), L("전략가의 AI 프롬프트 첨삭\n화면은 늘 최신 웹과 같습니다.", "Your strategist's AI prompt editor\nThe screens always match the latest web version.") + "\n© JCurve Partners", [L("확인", "OK")]);
 
 // ---------------------------------------------------------------- 새 버전 확인 (웹의 /desktop.json)
 // 화면은 웹에서 바로 바뀌므로 앱을 다시 까는 일은 드물다. 껍데기(이 파일)가 바뀔 때만 안내한다.
 const newer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 async function checkUpdate(manual){
-  try {
-    const r = await fetch(SITE + "/desktop.json", { cache: "no-store" });
-    const j = await r.json();
-    const latest = String(j.version || "");
-    if (latest && newer(latest, app.getVersion())) {
-      const { response } = await dialog.showMessageBox(win, { type: "info", buttons: ["받으러 가기", "나중에"], defaultId: 0, cancelId: 1, message: `새 버전 ${latest} 이 나왔습니다.`, detail: (j.notes || "") + "\n지금 버전: " + app.getVersion() });
-      if (response === 0) openExternal(SITE + "/#download");
-    } else if (manual) {
-      dialog.showMessageBox(win, { type: "info", buttons: ["확인"], message: "최신 버전입니다.", detail: "SharPrompt " + app.getVersion() });
-    }
-  } catch { if (manual) dialog.showMessageBox(win, { type: "warning", buttons: ["확인"], message: "업데이트를 확인하지 못했습니다.", detail: "인터넷 연결을 확인해 주세요." }); }
+  let j;
+  try { const r = await fetch(SITE + "/desktop.json", { cache: "no-store" }); if (!r.ok) throw 0; j = await r.json(); }
+  catch { if (manual) showDialog(L("업데이트를 확인하지 못했습니다", "Couldn't check for updates"), L("인터넷 연결을 확인해 주세요.", "Please check your connection."), [L("확인", "OK")]); return; }
+  const latest = String(j.version || ""), now = app.getVersion();
+  if (/^\d+\.\d+\.\d+$/.test(latest) && newer(latest, now)) {
+    const notes = String((EN() ? j.notes_en : j.notes) || "").slice(0, 400);
+    const n = await showDialog(L(`새 버전 ${latest}이 나왔습니다`, `Version ${latest} is available`), (notes ? notes + "\n" : "") + L("지금 버전: ", "Your version: ") + now, [L("받으러 가기", "Download"), L("나중에", "Later")]);
+    if (n === 0) openExternal(SITE + L("/#download", "/en#download"));
+  } else if (manual) showDialog(L("최신 버전입니다", "You're up to date"), "SharPrompt " + now, [L("확인", "OK")]);
 }
 
 // ---------------------------------------------------------------- 시작
+if (process.platform === "win32") app.setAppUserModelId("ai.jcurvepartners.sharprompt");      // 알림에 앱 이름·아이콘이 나오게 (설치 바로 가기와 같은 값)
 app.setAboutPanelOptions?.({ applicationName: "SharPrompt", applicationVersion: app.getVersion(), copyright: "© JCurve Partners", website: SITE });
 app.whenReady().then(() => {
   // 다른 사이트로 가는 권한 요청(카메라·위치 등)은 모두 거절. 알림만 허용(슬라이드 완료 알림)
@@ -216,9 +331,14 @@ app.whenReady().then(() => {
     let ok = false; try { ok = new URL(details.requestingUrl).origin === ORIGIN && ["notifications", "clipboard-sanitized-write", "fullscreen"].includes(perm); } catch {}
     cb(ok);
   });
+  // 파일 받기(PPTX·PDF·이미지): 저장 위치를 묻는다 (Chromium 기본 동작) — 다운로드 폴더를 기본으로
+  session.defaultSession.on("will-download", (_e, item) => {
+    item.setSaveDialogOptions({ defaultPath: path.join(app.getPath("downloads"), item.getFilename()) });
+  });
+  loadLook();
   buildMenu();
   createWindow();
-  if (!IS_MAC) { const url = process.argv.find(a => a.startsWith(SCHEME + "://")); if (url) win.webContents.once("did-finish-load", () => handleDeepLink(url)); }
+  if (!IS_MAC) { const url = process.argv.find(a => a.startsWith(SCHEME + "://")); if (url) site.webContents.once("did-finish-load", () => handleDeepLink(url)); }
   setTimeout(() => checkUpdate(false), 8000);
   app.on("activate", () => { if (!win) createWindow(); else win.show(); });
 });

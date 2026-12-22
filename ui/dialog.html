@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; script-src 'self'">
+<title>SharPrompt</title><link rel="stylesheet" href="ui.css">
+<style>
+html,body{background:transparent}
+body{display:grid;place-items:center;padding:20px;background:var(--scrim)}
+#box{width:min(420px,100%);max-height:100%;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:26px 26px 22px;box-shadow:0 24px 64px rgba(2,16,26,.42)}
+#box img{height:34px;margin-bottom:20px}
+@media (prefers-color-scheme:light){#box .logo-d{display:none}}
+h1{font-size:21px;margin-bottom:8px}
+p{color:var(--ink-2);font-size:14.5px;white-space:pre-line}
+#row{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:22px}
+</style></head><body>
+<section id="box" role="dialog" aria-modal="true" aria-labelledby="h" aria-describedby="p">
+  <img class="logo-d" src="logo-dark.png" alt="SharPrompt"><img class="logo-l" src="logo-light.png" alt="SharPrompt">
+  <h1 id="h"></h1><p id="p"></p><div id="row"></div>
+</section>
+<script src="dialog.js"></script>
+</body></html>
