@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-15-intel, macos-latest, windows-latest]      # Intel·Apple Silicon 맥 모두에서 실행해 본다
     runs-on: ${{ matrix.os }}
     env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
     steps:
@@ -55,4 +55,4 @@ jobs:
           codesign --verify --deep --strict --verbose=2 /Applications/SharPrompt.app
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "shots-${{ runner.os }}", path: shots/, retention-days: 14 }
+        with: { name: "shots-${{ matrix.os }}", path: shots/, retention-days: 14 }
