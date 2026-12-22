@@ -21,10 +21,31 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci && node node_modules/electron/install.js
       - if: runner.os == 'macOS'
-        run: npx electron-builder --mac --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false && bash tools/qa-mac.sh
+        run: bash tools/mac-build.sh never && bash tools/qa-mac.sh
       - if: runner.os == 'Windows'
         shell: pwsh
         run: npx electron-builder --win --publish never && ./tools/qa-win.ps1
+      # 자동 업데이트: 받는 곳을 localhost 로 바꾼 옛 버전(0.9.0)을 설치해 두고, 방금 만든 새 버전으로 스스로 바뀌는지 본다
+      - if: runner.os == 'Windows'
+        name: 자동 업데이트 (윈도우)
+        shell: pwsh
+        run: |
+          Get-Process SharPrompt -ErrorAction SilentlyContinue | Stop-Process -Force
+          npx electron-builder --win --publish never -c.directories.output=dist-old -c.extraMetadata.version=0.9.0 -c.publish.provider=generic -c.publish.url=http://localhost:8124
+          Start-Process -Wait "dist-old\SharPrompt-win-x64.exe" "/S"
+          node tools/qa-update.cjs "$env:LOCALAPPDATA\Programs\SharPrompt\SharPrompt.exe" dist (node -p "require('./package.json').version")
+      - if: runner.os == 'macOS'
+        name: 자동 업데이트 (맥, 서명 준비가 됐을 때만)
+        env:
+          MAC_SIGN_KEY: ${{ secrets.MAC_SIGN_KEY }}
+        run: |
+          if [ -z "$MAC_SIGN_KEY" ] || [ ! -f build/developer-id.cer ]; then echo "::notice::맥 서명 준비 전이라 건너뜀"; exit 0; fi
+          export REQUIRE_SIGN=1; A=$(uname -m | sed s/x86_64/x64/); rm -rf dist
+          bash tools/mac-build.sh never
+          bash tools/mac-build.sh never -c.directories.output=dist-old -c.extraMetadata.version=0.9.0 -c.publish.provider=generic -c.publish.url=http://localhost:8124
+          rm -rf /Applications/SharPrompt.app; ditto -xk "dist-old/SharPrompt-mac-$A.zip" /Applications
+          node tools/qa-update.cjs /Applications/SharPrompt.app/Contents/MacOS/SharPrompt dist "$(node -p "require('./package.json').version")"
+          codesign --verify --deep --strict --verbose=2 /Applications/SharPrompt.app
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "shots-${{ runner.os }}", path: shots/, retention-days: 14 }
