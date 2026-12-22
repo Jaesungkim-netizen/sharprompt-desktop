@@ -38,13 +38,16 @@ jobs:
           Start-Process -Wait "dist-old\SharPrompt-win-x64.exe" "/S"
           node tools/qa-update.cjs "$env:LOCALAPPDATA\Programs\SharPrompt\SharPrompt.exe" dist $new
       - if: runner.os == 'macOS'
-        name: 자동 업데이트 (맥, 서명 준비가 됐을 때만)
+        name: 서명·공증·자동 업데이트 (맥, 서명 준비가 됐을 때만)
         env:
           MAC_SIGN_KEY: ${{ secrets.MAC_SIGN_KEY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
           if [ -z "$MAC_SIGN_KEY" ] || [ ! -f build/developer-id.cer ]; then echo "::notice::맥 서명 준비 전이라 건너뜀"; exit 0; fi
           export REQUIRE_SIGN=1; A=$(uname -m | sed s/x86_64/x64/); rm -rf dist
-          bash tools/mac-build.sh never
+          NOTARIZE=1 bash tools/mac-build.sh never
+          bash tools/qa-signed.sh "$A"
           NEW=$(node -p "require('./package.json').version"); node tools/qa-old.cjs
           bash tools/mac-build.sh never
           rm -rf /Applications/SharPrompt.app; ditto -xk "dist-old/SharPrompt-mac-$A.zip" /Applications
