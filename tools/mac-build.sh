@@ -26,6 +26,6 @@ curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer | $SSL
 CSC_KEY_PASSWORD=$($SSL rand -hex 24); echo "::add-mask::$CSC_KEY_PASSWORD"; export CSC_KEY_PASSWORD
 $SSL pkcs12 -export -inkey "$T/key.pem" -in "$T/cert.pem" -certfile "$T/ca.pem" -out "$T/sign.p12" -passout env:CSC_KEY_PASSWORD
 rm "$T/key.pem"
-export CSC_LINK="$T/sign.p12"; unset CSC_IDENTITY_AUTO_DISCOVERY
+export CSC_LINK="$T/sign.p12" CSC_FOR_PULL_REQUEST=true; unset CSC_IDENTITY_AUTO_DISCOVERY      # PR 점검(qa.yml)에서도 서명하게
 N=false; [ "${NOTARIZE:-}" = 1 ] && N=true
 npx electron-builder --mac --publish "$PUBLISH" -c.mac.notarize=$N -c.extraMetadata.macSigned=true "$@"
