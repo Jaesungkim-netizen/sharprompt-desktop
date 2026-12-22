@@ -6,6 +6,7 @@ permissions:
   contents: write
 concurrency:
   group: qa
+  cancel-in-progress: true
 jobs:
   draft:
     runs-on: ubuntu-latest

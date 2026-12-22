@@ -8,11 +8,12 @@ Start-Process "dist\SharPrompt-win-x64.exe"; Start-Sleep 8; Shot "1-setup"; Key 
 Get-Process SharPrompt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 $exe="$env:LOCALAPPDATA\Programs\SharPrompt\SharPrompt.exe"; if(!(Test-Path $exe)){ $exe="dist\win-unpacked\SharPrompt.exe" }; Write-Host $exe
 foreach($t in "dark","light"){
-  [IO.File]::WriteAllText("$ud\look.json","{`"source`":`"$t`",`"lang`":`"ko`"}")
-  Start-Process $exe; Start-Sleep 2; Shot "6-start-$t"; Start-Sleep 10; Shot "7-app-$t"; Key "{F10}"; Start-Sleep 1; Shot "8-menu-$t"; Key "{ESC}"
+  Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme ([int]($t -eq "light"))      # 기기 설정을 따라가는지
+  Remove-Item "$ud\*" -Recurse -Force -ErrorAction SilentlyContinue
+  Start-Process $exe "--lang=ko"; Start-Sleep -Milliseconds 900; Shot "6-start-$t"; Start-Sleep 10; Shot "7-app-$t"; Key "{F10}"; Start-Sleep 1; Shot "8-menu-$t"; Key "{ESC}"
   Get-Process SharPrompt | Stop-Process -Force; Start-Sleep 2
 }
 $el="node_modules\electron\dist\electron.exe"
-$env:SP_SITE="http://localhost:9"; Start-Process $el "."; Start-Sleep 9; Shot "9-offline"; Get-Process electron | Stop-Process -Force; Start-Sleep 2
-Start-Process node "tools\qa-site.cjs","dark"; $env:SP_SITE="http://localhost:8123"; Start-Process $el "."; Start-Sleep 16; Shot "10-update"; Get-Process electron | Stop-Process -Force
+$env:SP_SITE="http://localhost:9"; Start-Process $el ".","--lang=ko"; Start-Sleep 9; Shot "9-offline"; Get-Process electron | Stop-Process -Force; Start-Sleep 2
+Start-Process node "tools\qa-site.cjs","dark"; $env:SP_SITE="http://localhost:8123"; Start-Process $el ".","--lang=ko"; Start-Sleep 16; Shot "10-update"; Get-Process electron | Stop-Process -Force
 Get-ChildItem shots
